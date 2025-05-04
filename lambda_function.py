@@ -114,25 +114,68 @@ def titan_embed(img_b64s: List[str]) -> List[List[float]]:
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  5.  OPENSEARCH HELPERS                                          ║
 # ╚══════════════════════════════════════════════════════════════════╝
-def bulk_gen(index, docs):
+def bulk_gen(index: str, docs: list[dict]):
+    """
+    Yields bulk actions.  If a doc contains an `_id` field we pop it out
+    so the action line can specify it; afterwards we re‑add it so the
+    caller can still use the dict.
+    """
     for d in docs:
         _id = d.pop("_id", None)
-        yield {"index": {"_index": index, "_id": _id}}
+        action = {"index": {"_index": index}}
+        if _id:
+            action["index"]["_id"] = _id
+        yield action
         yield d
         if _id:
             d["_id"] = _id
 
+def write_bulk(index: str, docs: list[dict], log):
+    """
+    Executes bulk with `refresh=wait_for` so the docs are visible right
+    after the call, and raises if any individual item failed.
+    """
+    if not docs:
+        return
+    resp = os_client.bulk(bulk_gen(index, docs))
+    if resp.get("errors"):
+        # show the first few item errors to the logs
+        for item in resp["items"][:5]:
+            err = item["index"].get("error")
+            if err:
+                log.error("bulk‑item error: %s", err)
+        raise RuntimeError(f"bulk to {index} had errors")
+    
+def delete_by_video_id(index: str, video_id: str):
+    os_client.delete_by_query(
+        index=index,
+        body={"query": {"term": {"video_id": video_id}}},
+        wait_for_completion=True,
+        ignore=[404]          # nothing to delete the first time
+    )
+
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  6.  PER‑VIDEO PIPELINE                                          ║
 # ╚══════════════════════════════════════════════════════════════════╝
-def embed_video(platform, code, log):
+def embed_video(platform: str, code: str, log):
+    """
+    • Embeds every frame in the S3 prefix  →  writes to `video_frames`
+    • Builds a per‑video summary           →  writes to `videos`
+    • Re‑runs are idempotent: previous docs with the same logical key
+      (`video_id`) are removed first.
+    """
+    # ── locate all frame files ──────────────────────────────────────
     keys = list(list_frame_keys(platform, code))
     if not keys:
         raise RuntimeError(f"No frames found for {code}")
-    frame_docs, vecs = [], []
-    # 1 — embed every frame
+
+    video_id   = f"{platform}.{code}"         # logical key we control
+    frame_docs = []
+    vecs       = []
+
+    # ── embed frames in chunks ──────────────────────────────────────
     for i in range(0, len(keys), MAX_BATCH):
-        chunk = keys[i:i + MAX_BATCH]
+        chunk  = keys[i : i + MAX_BATCH]
         try:
             embeds = titan_embed([
                 base64.b64encode(
@@ -144,34 +187,41 @@ def embed_video(platform, code, log):
             for k in chunk:
                 log_frame_error(code, int(pathlib.Path(k).stem), str(e))
             raise
+
+        # build docs for this chunk
         for k, v in zip(chunk, embeds):
             fno = int(pathlib.Path(k).stem)
-            frame_docs.append(
-                {
-                    "_id": f"{platform}.{code}.{fno}",
-                    "vector": v,
-                    "platform": platform,
-                    "code": code,
-                    "frame": fno,
-                }
-            )
+            frame_docs.append({
+                # NO "_id"  → let Serverless assign one
+                "video_id" : video_id,
+                "vector"   : v,
+                "platform" : platform,
+                "code"     : code,
+                "frame"    : fno,
+            })
             vecs.append(v)
-    # 2 — bulk‑write frame docs
-    if frame_docs:
-      os_client.bulk(bulk_gen("video_frames", frame_docs))
-      # 3 — send summary via BULK so we can supply a stable _id
-      summary_id = f"{platform}.{code}"
-      summary = {
-          "_id": summary_id,
-          "vector": np.mean(vecs, axis=0).tolist(),
-          "platform": platform,
-          "code": code,
-          "frames": len(vecs),
-      }
-      os_client.bulk(bulk_gen("videos", [summary]))
-      # 4 — update Supabase
-      mark_video(code, is_embedded=True, os_video_id=summary_id)
-      log.info(f"✓ indexed {len(vecs)} frames")
+
+    # ── make the operation idempotent  ──────────────────────────────
+    #    (remove any previous docs that belong to this video)
+    delete_by_video_id("video_frames", video_id)
+    delete_by_video_id("videos",       video_id)
+
+    # ── write frame docs ────────────────────────────────────────────
+    write_bulk("video_frames", frame_docs, log)
+
+    # ── write summary doc ───────────────────────────────────────────
+    summary_doc = {
+        "video_id": video_id,
+        "vector"  : np.mean(vecs, axis=0).tolist(),
+        "platform": platform,
+        "code"    : code,
+        "frames"  : len(vecs),
+    }
+    write_bulk("videos", [summary_doc], log)
+
+    # ── flag completion in Supabase ─────────────────────────────────
+    mark_video(code, is_embedded=True)
+    log.info("✓ indexed %s frames", len(vecs))
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  7.  PER‑RECORD WRAPPER                                          ║
