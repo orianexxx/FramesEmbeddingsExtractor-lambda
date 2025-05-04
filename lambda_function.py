@@ -116,8 +116,11 @@ def titan_embed(img_b64s: List[str]) -> List[List[float]]:
 # ╚══════════════════════════════════════════════════════════════════╝
 def bulk_gen(index, docs):
     for d in docs:
-        yield {"index": {"_index": index, "_id": d.pop("_id", None)}}
+        _id = d.pop("_id", None)
+        yield {"index": {"_index": index, "_id": _id}}
         yield d
+        if _id:
+            d["_id"] = _id
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  6.  PER‑VIDEO PIPELINE                                          ║
@@ -155,28 +158,35 @@ def embed_video(platform, code, log):
             vecs.append(v)
     # 2 — bulk‑write frame docs
     if frame_docs:
-        os_client.bulk(bulk_gen("video_frames", frame_docs))
-        # 3 — POST summary doc WITHOUT an explicit id  →  Serverless generates one
-        resp = os_client.index(
-            index="videos",
-            body={
-                "vector": np.mean(vecs, axis=0).tolist(),
-                "platform": platform,
-                "code": code,
-                "frames": len(vecs),
-            },
-        )
-        video_doc_id = resp["_id"]        # keep the generated ID
-        # 4 — update Supabase row
-        mark_video(code, is_embedded=True, os_video_id=video_doc_id)
-        log.info(f"✓ indexed {len(vecs)} frames")
+      os_client.bulk(bulk_gen("video_frames", frame_docs))
+      # 3 — send summary via BULK so we can supply a stable _id
+      summary_id = f"{platform}.{code}"
+      summary = {
+          "_id": summary_id,
+          "vector": np.mean(vecs, axis=0).tolist(),
+          "platform": platform,
+          "code": code,
+          "frames": len(vecs),
+      }
+      os_client.bulk(bulk_gen("videos", [summary]))
+      # 4 — update Supabase
+      mark_video(code, is_embedded=True, os_video_id=summary_id)
+      log.info(f"✓ indexed {len(vecs)} frames")
 
 # ╔══════════════════════════════════════════════════════════════════╗
 # ║  7.  PER‑RECORD WRAPPER                                          ║
 # ╚══════════════════════════════════════════════════════════════════╝
+def already_embedded(code: str) -> bool:
+    resp = supabase.table("insta_content") \
+                   .select("is_embedded") \
+                   .eq("code", code).single().execute()
+    return bool(resp.data and resp.data["is_embedded"])
+
 def process_record(rec):
     body = json.loads(rec["body"])
     platform, code = body["platform"], body["code"]
+    if already_embedded(code):
+        return {"code": code, "status": "skipped (already embedded)"}
     log = get_log(code)
     log.info("⏩ start")
     embed_video(platform, code, log)
