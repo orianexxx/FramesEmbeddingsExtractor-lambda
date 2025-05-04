@@ -6,7 +6,7 @@ set -e
 # Configuration
 ACCOUNT_ID="509399609859"
 AWS_REGION="us-east-1"
-IMAGE_NAME="video-frames-scene-extractor"
+IMAGE_NAME="frames-embeddings-extractor"
 ECR_REPO="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${IMAGE_NAME}"
 ROLE="OrianeCollector"
 

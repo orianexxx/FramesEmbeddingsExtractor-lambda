@@ -12,7 +12,7 @@
 #       • bedrock:InvokeModel on Titan G1
 #       • aoss:APIAccessAll (or equivalent read/write) on the collection
 #
-# 3.  `embed_one.py` must be import‑able from the current directory.
+# 3.  `lambda_function.py` must be import‑able from the current directory.
 #
 # Usage
 # ─────
@@ -22,15 +22,14 @@
 
 import os
 import json
-from embed_one import lambda_handler
+from lambda_function import lambda_handler
 
 # ─── Configurable test set ──────────────────────────────────────────
 # List a couple of platform+code pairs that you KNOW already have
 #   • frames/0.jpg … in S3
 #   • is_extracted = true, is_embedded = false   in Supabase
 TEST_VIDEOS = [
-    ("instagram", "ABcd1234"),
-    ("instagram", "Efgh5678"),
+    ("instagram", "DIB0wE1SHVa"),
 ]
 
 def build_event(pairs):
