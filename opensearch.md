@@ -1,26 +1,79 @@
-PUT /video_frames
+PUT videos
 {
-  "settings": { "index": { "knn": true } },
+  "settings": {
+    "index": {
+      "knn": true
+    }
+  },
   "mappings": {
     "properties": {
-      "vector":   { "type": "knn_vector", "dimension": 1024,
-                    "method": { "name": "hnsw", "engine": "nmslib", "space_type": "cosinesimil" } },
-      "platform": { "type": "keyword" },
-      "code":     { "type": "keyword" },
-      "frame":    { "type": "integer" }
+      "vector": {
+        "type": "knn_vector",
+        "dimension": 1024,
+        "method": {
+          "name": "hnsw",
+          "engine": "nmslib",
+          "space_type": "cosinesimil",
+          "parameters": {
+            "m": 16,
+            "ef_construction": 512
+          }
+        }
+      },
+      "code": {
+        "type": "keyword",
+        "fields": {
+          "text": { "type": "text", "analyzer": "english" }
+        }
+      },
+      "platform": {
+        "type": "keyword",
+        "fields": {
+          "text": { "type": "text", "analyzer": "english" }
+        }
+      },
+      "frames":  { "type": "integer" },
+      "video_id":{ "type": "text",    "analyzer": "english" }
     }
   }
 }
 
-PUT /videos
+PUT video_frames
 {
-  "settings": { "index": { "knn": true } },
+  "settings": {
+    "index": {
+      "knn": true
+    }
+  },
   "mappings": {
     "properties": {
-      "vector":   { "type": "knn_vector", "dimension": 1024 },
-      "platform": { "type": "keyword" },
-      "code":     { "type": "keyword" },
-      "frames":   { "type": "integer" }
+      "vector": {
+        "type": "knn_vector",
+        "dimension": 1024,
+        "method": {
+          "name": "hnsw",
+          "engine": "nmslib",
+          "space_type": "cosinesimil",
+          "parameters": {
+            "m": 16,
+            "ef_construction": 512
+          }
+        }
+      },
+      "code": {
+        "type": "keyword",
+        "fields": {
+          "text": { "type": "text", "analyzer": "english" }
+        }
+      },
+      "platform": {
+        "type": "keyword",
+        "fields": {
+          "text": { "type": "text", "analyzer": "english" }
+        }
+      },
+      "frame":    { "type": "integer" },
+      "video_id": { "type": "text",    "analyzer": "english" }
     }
   }
 }
